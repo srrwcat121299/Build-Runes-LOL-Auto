@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lolrunes-cli"
+version = "0.1.0"
+description = "Lightweight CLI to inspect and apply League of Legends rune pages."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+  "Pillow>=10.0",
+  "pystray>=0.19",
+]
+
+[project.optional-dependencies]
+build = ["pyinstaller>=6.0"]
+
+[project.scripts]
+lolrunes = "lolrunes.cli:main"
+lolrunes-tray = "lolrunes.tray:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["lolrunes*"]
