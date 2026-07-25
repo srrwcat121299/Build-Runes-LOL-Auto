@@ -14,6 +14,7 @@ from .errors import ClientUnavailable, LolRunesError
 from .formatting import format_profile_options
 from .lcu import LeagueClient
 from .modes import lcu_position
+from .opgg import build_page_url, recommend_spell_ids
 from .rune_page import name_pages_by_keystone
 from .window import hide_console, minimize_console, restore_console
 
@@ -108,6 +109,9 @@ class AutoRuneWatcher:
         if champion_map != self.last_seen_key:
             divider(f"SELECT {champ_name}", color_name="magenta")
             self.last_seen_key = champion_map
+            build_url = build_page_url(self.data, snapshot.champion_id, snapshot.map_id, snapshot.position)
+            if build_url:
+                log(f"Item build suggestion for {champ_name}: {build_url}", level="info")
 
         if snapshot.locked and champion_map != self.last_thumbnail_key:
             print(champion_thumbnail(champ_name), flush=True)
@@ -156,6 +160,19 @@ class AutoRuneWatcher:
         for page in pages[: len(updated)]:
             log(f"Bound page: {page.name}", level="ok")
         log(f"Bound {len(updated)} rune page(s) for {champ_name}.", level="ok")
+        self.apply_recommended_spells(client, snapshot, champ_name)
+
+    def apply_recommended_spells(self, client: LeagueClient, snapshot: ChampSelectSnapshot, champ_name: str) -> None:
+        try:
+            spells = recommend_spell_ids(self.data, snapshot.champion_id, snapshot.map_id, snapshot.position)
+            if not spells:
+                log(f"No summoner spell recommendation available for {champ_name}.", level="warn")
+                return
+            client.apply_spells(*spells)
+            log(f"Applied summoner spells for {champ_name}: {spells[0]}/{spells[1]}", level="ok")
+        except Exception as exc:
+            log_error(f"Spell apply failed for champion={champ_name}, map={snapshot.map_id}.", exc)
+            log(f"Spell apply failed: {type(exc).__name__}: {exc}", level="warn")
 
     def connected_client(self) -> LeagueClient:
         if self.client is None:

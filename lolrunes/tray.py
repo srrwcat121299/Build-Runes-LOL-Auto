@@ -4,10 +4,12 @@ import queue
 import threading
 import time
 import tkinter as tk
+import webbrowser
 from tkinter import ttk
 
 from PIL import Image, ImageDraw
 import pystray
+from windows_toasts import Toast, WindowsToaster
 
 from .cdragon import StaticData, load_static_data
 from .console import champion_thumbnail
@@ -15,6 +17,7 @@ from .errlog import log_error, start_error_log_session
 from .errors import LolRunesError
 from .formatting import format_profile_options
 from .lcu import LeagueClient
+from .opgg import build_page_url, recommend_spell_ids
 from .rune_page import name_pages_by_keystone
 from .watcher import ChampSelectSnapshot, champ_select_snapshot
 
@@ -30,6 +33,9 @@ class TrayRuneApp:
         self.stop_event = threading.Event()
         self.worker: threading.Thread | None = None
         self.icon: pystray.Icon | None = None
+        self.icon_normal = create_icon_image()
+        self.icon_alert = create_icon_image(alert=True)
+        self.toaster = WindowsToaster("LOLRunes Auto")
 
         self.data = StaticData(champions=[], perks=[], styles=[])
         self.client: LeagueClient | None = None
@@ -40,6 +46,8 @@ class TrayRuneApp:
         self.last_seen_key: tuple[int, int] | None = None
         self.last_thumbnail_key: tuple[int, int] | None = None
         self.next_retry_at = 0.0
+        self.pending_build_url: str | None = None
+        self.blink_on = False
 
         self.build_ui()
 
@@ -65,9 +73,17 @@ class TrayRuneApp:
         self.worker.start()
         self.icon = pystray.Icon(
             "LOLRunes Auto",
-            create_icon_image(),
+            self.icon_normal,
             "LOLRunes Auto",
             menu=pystray.Menu(
+                # Hidden + default: fires on a plain left-click of the tray icon (no menu shown),
+                # instead of only being reachable through the right-click menu.
+                pystray.MenuItem(
+                    "Open Recommended Build",
+                    lambda icon, item: self.open_pending_build(),
+                    default=True,
+                    visible=False,
+                ),
                 pystray.MenuItem("Show", lambda icon, item: self.root.after(0, self.show_window)),
                 pystray.MenuItem("Hide", lambda icon, item: self.root.after(0, self.hide_window)),
                 pystray.MenuItem("Exit", lambda icon, item: self.root.after(0, self.exit_app)),
@@ -104,6 +120,9 @@ class TrayRuneApp:
                         self.last_seen_key = None
                         self.last_thumbnail_key = None
                         self.next_retry_at = 0.0
+                        if self.pending_build_url:
+                            self.pending_build_url = None
+                            self.clear_build_notification()
 
                 if phase == "ChampSelect":
                     snapshot = champ_select_snapshot(self.client)
@@ -123,6 +142,7 @@ class TrayRuneApp:
             except Exception as exc:
                 log_error("Unexpected tray watcher error.", exc)
                 self.status_once(f"Unexpected error: {type(exc).__name__}: {exc}")
+            self.update_tray_icon_blink()
             time.sleep(1.0)
 
     def handle_champion(self, snapshot: ChampSelectSnapshot, champ_name: str) -> None:
@@ -131,6 +151,7 @@ class TrayRuneApp:
         if champion_map != self.last_seen_key:
             self.log_divider(f"SELECT {champ_name}")
             self.last_seen_key = champion_map
+            self.set_pending_build_link(snapshot, champ_name)
 
         if snapshot.locked and champion_map != self.last_thumbnail_key:
             self.log(champion_thumbnail(champ_name))
@@ -167,6 +188,66 @@ class TrayRuneApp:
         for page in pages[: len(updated)]:
             self.log(f"OK Bound page: {page.name}")
         self.log(f"OK Bound {len(updated)} rune page(s) for {champ_name}.")
+        self.apply_recommended_spells(snapshot, champ_name)
+
+    def apply_recommended_spells(self, snapshot: ChampSelectSnapshot, champ_name: str) -> None:
+        assert self.client is not None
+        try:
+            spells = recommend_spell_ids(self.data, snapshot.champion_id, snapshot.map_id, snapshot.position)
+            if not spells:
+                self.log(f".. No summoner spell recommendation available for {champ_name}.")
+                return
+            self.client.apply_spells(*spells)
+            self.log(f"OK Applied summoner spells for {champ_name}: {spells[0]}/{spells[1]}")
+        except Exception as exc:
+            log_error(f"Spell apply failed for champion={champ_name}, map={snapshot.map_id}.", exc)
+            self.log(f".. Spell apply failed: {type(exc).__name__}: {exc}")
+
+    def set_pending_build_link(self, snapshot: ChampSelectSnapshot, champ_name: str) -> None:
+        url = build_page_url(self.data, snapshot.champion_id, snapshot.map_id, snapshot.position)
+        self.pending_build_url = url
+        self.blink_on = False
+        if url:
+            self.log(f".. Item build suggestion ready for {champ_name}: {url}")
+            self.log(".. Click the toast notification or the tray icon to open it in your browser.")
+            self.notify_build_ready(champ_name, url)
+        else:
+            self.log(f".. No item build page available for {champ_name} on this mode.")
+
+    def notify_build_ready(self, champ_name: str, url: str) -> None:
+        try:
+            toast = Toast(
+                text_fields=["LOLRunes Auto", f"Item build suggestion ready for {champ_name}. Click to open."],
+                launch_action=url,
+            )
+            self.toaster.show_toast(toast)
+        except Exception as exc:
+            log_error("Toast notification failed.", exc)
+
+    def clear_build_notification(self) -> None:
+        try:
+            self.toaster.clear_toasts()
+        except Exception as exc:
+            log_error("Clearing toast notification failed.", exc)
+
+    def open_pending_build(self) -> None:
+        url = self.pending_build_url
+        if not url:
+            return
+        webbrowser.open(url)
+        self.log(f"OK Opened item build: {url}")
+        self.pending_build_url = None
+        self.clear_build_notification()
+
+    def update_tray_icon_blink(self) -> None:
+        if not self.icon:
+            return
+        if not self.pending_build_url:
+            if self.icon.icon is not self.icon_normal:
+                self.icon.icon = self.icon_normal
+            return
+        self.blink_on = not self.blink_on
+        self.icon.icon = self.icon_alert if self.blink_on else self.icon_normal
 
     def status_once(self, message: str) -> None:
         if message != self.last_status:
@@ -207,10 +288,11 @@ class TrayRuneApp:
         self.root.destroy()
 
 
-def create_icon_image() -> Image.Image:
+def create_icon_image(alert: bool = False) -> Image.Image:
     image = Image.new("RGBA", (64, 64), (16, 19, 24, 255))
     draw = ImageDraw.Draw(image)
-    draw.rounded_rectangle((8, 8, 56, 56), radius=10, fill=(120, 64, 255, 255))
+    fill = (255, 140, 0, 255) if alert else (120, 64, 255, 255)
+    draw.rounded_rectangle((8, 8, 56, 56), radius=10, fill=fill)
     draw.text((18, 22), "LR", fill=(255, 255, 255, 255))
     return image
 

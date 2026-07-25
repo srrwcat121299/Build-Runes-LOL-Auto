@@ -56,6 +56,12 @@ class LeagueClient:
             raise ClientUnavailable(f"LCU POST {path} failed with HTTP {resp.status}: {resp.body}")
         return resp.body
 
+    def patch(self, path: str, body: Any) -> Any:
+        resp = self._request("PATCH", path, body=body)
+        if resp.status >= 400:
+            raise ClientUnavailable(f"LCU PATCH {path} failed with HTTP {resp.status}: {resp.body}")
+        return resp.body
+
     def delete(self, path: str) -> None:
         resp = self._request("DELETE", path)
         if resp.status >= 400:
@@ -155,6 +161,9 @@ class LeagueClient:
                 )
             updated_pages.append(updated.body)
         return updated_pages
+
+    def apply_spells(self, spell1_id: int, spell2_id: int) -> None:
+        self.patch("/lol-champ-select/v1/session/my-selection", {"spell1Id": spell1_id, "spell2Id": spell2_id})
 
     def local_perk_names(self) -> dict[int, str]:
         try:
