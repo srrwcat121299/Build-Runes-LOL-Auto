@@ -33,7 +33,7 @@ Tray app sẽ:
 - Khi vào champ select, tự bind tối đa 7 rune profile vào các trang ngọc editable hiện có.
 - Tên trang ngọc có dạng `Tướng-Keystone`, lấy 2 từ đầu của keystone, ví dụ `Zed-Thu thập`, `Zed-Quyền năng`.
 - Cùng lúc đó, tool cũng tự áp 2 phép bổ trợ (summoner spells) có tỉ lệ chọn cao nhất theo tướng + chế độ chơi hiện tại.
-- Khi có gợi ý trang bị (item build) cho tướng vừa chọn: **tray icon nhấp nháy** (đổi màu tím ⇄ cam) **và** hiện **toast notification thật của Windows** — click thẳng vào toast (hoặc click vào tray icon) để mở link build op.gg trong trình duyệt mặc định, không cần mở cửa sổ tray. Icon tự ngừng nhấp nháy và toast tự bị dọn khi bạn click mở link, hoặc khi rời khỏi champ select mà không click (không nhấp nháy/hiện toast vô thời hạn).
+- Khi có gợi ý trang bị cho tướng vừa chọn, ứng dụng gửi URL sang PhoneBox. Bạn vẫn có thể bấm biểu tượng tray đang nhấp nháy để mở link trên Windows.
 - Đóng cửa sổ sẽ chỉ hide về tray; muốn thoát hẳn dùng menu tray `Exit` hoặc nút `Exit`.
 
 ## Chạy CLI Debug
@@ -106,7 +106,11 @@ Cùng lúc bind rune, tool tự động fetch cặp phép bổ trợ có tỉ l�
 Khi khoá tướng, tool tính sẵn link trang build op.gg tương ứng (tướng + vị trí + chế độ chơi) nhưng **không tự mở trình duyệt**:
 
 - Ở chế độ CLI/watch: link được in ra log console.
-- Ở tray app: **tray icon nhấp nháy** (tím ⇄ cam) **và** hiện **toast notification thật của Windows** (qua `windows-toasts`, không phải balloon cũ) để báo có gợi ý mới. Click thẳng vào toast **hoặc** click vào tray icon (không cần mở cửa sổ tray) đều mở link đó trong trình duyệt mặc định — toast dùng cơ chế `protocol activation` của Windows nên click mở link hoạt động thật (khác với balloon tip đời cũ vốn không bắt được sự kiện click). Icon tự tắt nhấp nháy và toast tự bị dọn khi bạn click mở link, hoặc khi rời khỏi champ select mà chưa click — không nhấp nháy/hiện toast vô thời hạn nếu bạn bỏ qua nó.
+- Ở tray app: gửi dữ liệu đến `POST http://127.0.0.1:8765/api/push/lol-build-card` và chuyển PhoneBox sang trang có ID `gaming`. Widget Custom HTML trên trang đó hiển thị thứ tự kỹ năng, trang bị và các tỷ lệ từ OP.GG. Dữ liệu được giữ trong trận và dọn khi về sảnh. Click biểu tượng tray vẫn mở link trong trình duyệt mặc định của Windows.
+
+## FPS trên PhoneBox
+
+Khi RTSS theo dõi `League of Legends.exe`, tray app đọc bộ nhớ chia sẻ ở chế độ chỉ đọc và gửi số liệu qua `POST /api/push/lol-fps`. Average, Realtime, Min, Max và 0,1% low lấy từ các trường FPS do RTSS xuất. Các chỉ số thống kê chỉ xuất hiện khi RTSS có phiên thống kê với số mẫu hợp lệ. Biểu đồ dùng mẫu frametime trực tiếp từ RTSS.
 
 ## Nguồn Dữ Liệu
 

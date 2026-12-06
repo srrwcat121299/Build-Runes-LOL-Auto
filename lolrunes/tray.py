@@ -9,7 +9,6 @@ from tkinter import ttk
 
 from PIL import Image, ImageDraw
 import pystray
-from windows_toasts import Toast, WindowsToaster
 
 from .cdragon import StaticData, load_static_data
 from .console import champion_thumbnail
@@ -18,7 +17,10 @@ from .errors import LolRunesError
 from .formatting import format_profile_options
 from .lcu import LeagueClient
 from .opgg import build_page_url, recommend_spell_ids
+from .phonebox_build import BuildPublisher
 from .rune_page import name_pages_by_keystone
+from .single_instance import acquire as acquire_single_instance
+from .presentmon_fps import publish_presentmon_fps
 from .watcher import ChampSelectSnapshot, champ_select_snapshot
 
 
@@ -35,7 +37,6 @@ class TrayRuneApp:
         self.icon: pystray.Icon | None = None
         self.icon_normal = create_icon_image()
         self.icon_alert = create_icon_image(alert=True)
-        self.toaster = WindowsToaster("LOLRunes Auto")
 
         self.data = StaticData(champions=[], perks=[], styles=[])
         self.client: LeagueClient | None = None
@@ -43,11 +44,13 @@ class TrayRuneApp:
         self.last_status: str | None = None
         self.last_applied_key: tuple[int, int] | None = None
         self.last_failed_key: tuple[int, int] | None = None
-        self.last_seen_key: tuple[int, int] | None = None
+        self.last_seen_key: tuple[int, int, str] | None = None
         self.last_thumbnail_key: tuple[int, int] | None = None
         self.next_retry_at = 0.0
         self.pending_build_url: str | None = None
         self.blink_on = False
+        self.build_publisher = BuildPublisher(self.log)
+        self.build_active = False
 
         self.build_ui()
 
@@ -71,6 +74,7 @@ class TrayRuneApp:
         self.root.withdraw()
         self.worker = threading.Thread(target=self.watch_loop, daemon=True)
         self.worker.start()
+        threading.Thread(target=publish_presentmon_fps, args=(self.stop_event, self.log), daemon=True, name="PhoneBox FPS").start()
         self.icon = pystray.Icon(
             "LOLRunes Auto",
             self.icon_normal,
@@ -114,6 +118,8 @@ class TrayRuneApp:
                     self.log(f"Gameflow phase: {phase}")
                     self.last_phase = str(phase)
                     self.last_status = None
+                    if phase in ("None", "Lobby", "Matchmaking", "ReadyCheck", "PreEndOfGame", "EndOfGame"):
+                        self.clear_phonebox_build()
                     if phase != "ChampSelect":
                         self.last_applied_key = None
                         self.last_failed_key = None
@@ -122,7 +128,6 @@ class TrayRuneApp:
                         self.next_retry_at = 0.0
                         if self.pending_build_url:
                             self.pending_build_url = None
-                            self.clear_build_notification()
 
                 if phase == "ChampSelect":
                     snapshot = champ_select_snapshot(self.client)
@@ -130,6 +135,9 @@ class TrayRuneApp:
                         champ_name = champion_names.get(snapshot.champion_id, f"Champion {snapshot.champion_id}")
                         self.handle_champion(snapshot, champ_name)
                     else:
+                        if snapshot is not None:
+                            self.clear_phonebox_build()
+                            self.last_seen_key = None
                         self.status_once("Champ select opened, waiting for local player data...")
                 else:
                     self.status_once("Waiting for champion select...")
@@ -148,9 +156,10 @@ class TrayRuneApp:
     def handle_champion(self, snapshot: ChampSelectSnapshot, champ_name: str) -> None:
         assert self.client is not None
         champion_map = (snapshot.champion_id, snapshot.map_id)
-        if champion_map != self.last_seen_key:
+        selection = (*champion_map, snapshot.position)
+        if selection != self.last_seen_key:
             self.log_divider(f"SELECT {champ_name}")
-            self.last_seen_key = champion_map
+            self.last_seen_key = selection
             self.set_pending_build_link(snapshot, champ_name)
 
         if snapshot.locked and champion_map != self.last_thumbnail_key:
@@ -207,28 +216,17 @@ class TrayRuneApp:
         url = build_page_url(self.data, snapshot.champion_id, snapshot.map_id, snapshot.position)
         self.pending_build_url = url
         self.blink_on = False
+        self.build_active = True
+        self.build_publisher.submit({"champion": champ_name, "position": snapshot.position, "mapId": snapshot.map_id, "url": url})
         if url:
             self.log(f".. Item build suggestion ready for {champ_name}: {url}")
-            self.log(".. Click the toast notification or the tray icon to open it in your browser.")
-            self.notify_build_ready(champ_name, url)
         else:
             self.log(f".. No item build page available for {champ_name} on this mode.")
 
-    def notify_build_ready(self, champ_name: str, url: str) -> None:
-        try:
-            toast = Toast(
-                text_fields=["LOLRunes Auto", f"Item build suggestion ready for {champ_name}. Click to open."],
-                launch_action=url,
-            )
-            self.toaster.show_toast(toast)
-        except Exception as exc:
-            log_error("Toast notification failed.", exc)
-
-    def clear_build_notification(self) -> None:
-        try:
-            self.toaster.clear_toasts()
-        except Exception as exc:
-            log_error("Clearing toast notification failed.", exc)
+    def clear_phonebox_build(self) -> None:
+        if self.build_active:
+            self.build_active = False
+            self.build_publisher.submit(None)
 
     def open_pending_build(self) -> None:
         url = self.pending_build_url
@@ -237,7 +235,6 @@ class TrayRuneApp:
         webbrowser.open(url)
         self.log(f"OK Opened item build: {url}")
         self.pending_build_url = None
-        self.clear_build_notification()
 
     def update_tray_icon_blink(self) -> None:
         if not self.icon:
@@ -298,6 +295,8 @@ def create_icon_image(alert: bool = False) -> Image.Image:
 
 
 def main() -> None:
+    if not acquire_single_instance():
+        return  # another copy is already in the tray
     TrayRuneApp().start()
 
 

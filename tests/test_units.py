@@ -1,6 +1,8 @@
 import os
 import tempfile
 import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 from lolrunes.cdragon import StaticData, champion_id
 from lolrunes.console import champion_thumbnail
@@ -10,11 +12,22 @@ from lolrunes.opgg import build_page_url, build_url, game_mode_for_map, parse_to
 from lolrunes.profile_cache import load_profiles, profile_dir, save_profiles
 from lolrunes.rune_page import RunePage, name_pages_by_keystone, normalize_page, short_keystone_name
 from lolrunes.spell_cache import load_spell_ids, save_spell_ids
-from lolrunes.tray import create_icon_image
+from lolrunes.tray import TrayRuneApp, create_icon_image
 from lolrunes.watcher import find_local_member, local_pick_locked
 
 
 class UnitTests(unittest.TestCase):
+    def test_tray_sends_build_link_to_local_phonebox(self):
+        tray = TrayRuneApp.__new__(TrayRuneApp)
+        tray.log = Mock()
+        tray.build_publisher = Mock()
+        url = "https://op.gg/lol/champions/rakan/build/support"
+        tray.data = StaticData(champions=[{"id": 497, "name": "Rakan", "alias": "Rakan"}], perks=[], styles=[])
+        tray.set_pending_build_link(SimpleNamespace(champion_id=497, map_id=11, position="UTILITY"), "Rakan")
+        tray.build_publisher.submit.assert_called_once_with({"champion": "Rakan", "position": "UTILITY", "mapId": 11, "url": url})
+        tray.clear_phonebox_build()
+        tray.build_publisher.submit.assert_called_with(None)
+
     def test_champion_lookup_ignores_spacing_and_case(self):
         data = StaticData(champions=[{"id": 64, "name": "Lee Sin"}], perks=[], styles=[])
         self.assertEqual(champion_id(data, "leesin"), 64)
